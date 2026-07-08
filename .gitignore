@@ -1,0 +1,15 @@
+.aider*
+chrome_agent_profile/
+credentials.json
+downloads/
+gmail-credentials.json
+node_modules/
+screenshots/
+tender_agent_state.json
+token.json
+node_modules/
+screenshots/
+chrome_agent_profile/
+downloads/
+tender_agent_state.json
+.env

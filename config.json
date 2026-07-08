@@ -1,0 +1,43 @@
+{
+  "target_email": "zoharargaman@gmail.com",
+  "gmail_account": "dezoahr@gmail.com",
+  "headless": true,
+  "check_interval_minutes": 120,
+  "use_llm": false,
+  "tender_sites": [
+    {
+      "name": "SAM.gov",
+      "url": "https://sam.gov/content/opportunities",
+      "search_url": "https://sam.gov/content/opportunities?keywords={query}",
+      "search_terms": [
+        "cellular antenna",
+        "RF antenna",
+        "distributed antenna system",
+        "LTE signal amplifier"
+      ]
+    },
+    {
+      "name": "TED (EU)",
+      "url": "https://ted.europa.eu/en",
+      "search_url": "https://ted.europa.eu/TED/search?query={query}&lang=en",
+      "search_terms": [
+        "cellular antenna",
+        "RF antenna",
+        "32260000",
+        "45312300"
+      ]
+    },
+    {
+      "name": "DuckDuckGo",
+      "url": "https://duckduckgo.com",
+      "search_url": "https://duckduckgo.com/?q={query}&ia=web",
+      "search_terms": [
+        "tender cellular antenna DAS hospital",
+        "procurement RF antenna system",
+        "bid LTE signal amplifier distributed antenna system",
+        "site:sam.gov cellular antenna",
+        "site:ted.europa.eu antenna"
+      ]
+    }
+  ]
+}
