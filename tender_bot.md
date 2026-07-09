@@ -3,6 +3,11 @@
 ## ⚙️ BOT DIRECTIVES
 - **Execution Rules:** Always read this file before generating drafts or executing outreach. Never duplicate an email address found under `[DRAFT SENT]`, `[COMMITTED]`, or `[COMPLETED]`.
 - **Email Tone:** Concise, direct, engineer-to-engineer, non-AI vibe.
+- **LinkedIn Message Length Limits:**
+  - Connection request note: **300 chars max** (best: 120–180)
+  - InMail/DM body: **1,900 chars max** (best: 400–800)
+  - InMail subject: **200 chars max**
+  - DM (connected): **8,000 chars** (keep under 500)
 - **Core Technical Strengths:**
   - **Narrow beam** – concentrated RF energy where needed, minimizes interference
   - **Highest gain on market (+29 dBi)** – unmatched passive gain for extreme range

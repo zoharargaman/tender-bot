@@ -13,3 +13,6 @@ chrome_agent_profile/
 downloads/
 tender_agent_state.json
 .env
+linkedin_cookies.json
+linkedin_state.json
+linkedin_discovered.json

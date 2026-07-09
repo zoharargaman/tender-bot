@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.llama-server</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>/Users/zohar.a/llama.cpp/build/bin/llama-server</string>
+        <string>-m</string>
+        <string>/Users/zohar.a/llama.cpp/mistral-7b.gguf</string>
+        <string>--port</string>
+        <string>11434</string>
+        <string>--host</string>
+        <string>0.0.0.0</string>
+        <string>--threads</string>
+        <string>4</string>
+        <string>--mmap</string>
+        <string>--mlock</string>
+        <string>--ctx-size</string>
+        <string>4096</string>
+        <string>--batch-size</string>
+        <string>256</string>
+    </array>
+    <key>KeepAlive</key>
+    <true/>
+    <key>RunAtLoad</key>
+    <true/>
+    <key>StandardOutPath</key>
+    <string>/Users/zohar.a/llama.cpp/llama-server.log</string>
+    <key>StandardErrorPath</key>
+    <string>/Users/zohar.a/llama.cpp/llama-server.log</string>
+    <key>EnvironmentVariables</key>
+    <dict>
+        <key>PATH</key>
+        <string>/usr/local/bin:/usr/bin:/bin</string>
+    </dict>
+</dict>
+</plist>

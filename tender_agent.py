@@ -33,12 +33,16 @@ from selenium.common.exceptions import (
     ElementClickInterceptedException,
 )
 
+import linkedin_agent
+
 BASE_DIR = pathlib.Path(__file__).parent.resolve()
 TOKEN_PATH = BASE_DIR / "token.json"
 CREDENTIALS_PATH = BASE_DIR / "credentials.json"
 STATE_PATH = BASE_DIR / "tender_agent_state.json"
 OKF_PATH = BASE_DIR / "tender_bot.md"
 URBAN_SLIDES_PATH = BASE_DIR / "Marketing Material" / "VEGA Urban Slides.pdf"
+LINKEDIN_STATE_PATH = BASE_DIR / "linkedin_state.json"
+LINKEDIN_DISCOVERED_PATH = BASE_DIR / "linkedin_discovered.json"
 
 SMTP_CONFIG = {
     "server": os.environ.get("SMTP_SERVER", "smtp-relay.brevo.com"),
@@ -131,6 +135,49 @@ def log_okf_send(company_name, email, timestamp, tender_tag, notes=""):
     # Keep JSON sync for fast reads
     db = rebuild_okf_db()
     db["sent_emails"][email.lower()] = company_name
+
+# ── ──
+
+# ── LinkedIn state ──
+
+def load_linkedin_state():
+    if LINKEDIN_STATE_PATH.exists():
+        return json.loads(LINKEDIN_STATE_PATH.read_text())
+    return {"connections_sent_today": 0, "profiles_viewed_today": 0, "date": datetime.now().strftime("%Y-%m-%d")}
+
+
+def save_linkedin_state(state):
+    LINKEDIN_STATE_PATH.write_text(json.dumps(state, indent=2))
+
+
+def mark_linkedin_discovered(ref, company_name, people):
+    db = {}
+    if LINKEDIN_DISCOVERED_PATH.exists():
+        db = json.loads(LINKEDIN_DISCOVERED_PATH.read_text())
+    key = f"{ref}::{company_name}"
+    db[key] = {"ref": ref, "company": company_name, "people": people, "timestamp": datetime.now().isoformat()}
+    LINKEDIN_DISCOVERED_PATH.write_text(json.dumps(db, indent=2))
+
+
+def is_linkedin_discovered(ref, company_name):
+    if not LINKEDIN_DISCOVERED_PATH.exists():
+        return False
+    db = json.loads(LINKEDIN_DISCOVERED_PATH.read_text())
+    return f"{ref}::{company_name}" in db
+
+
+def log_okf_linkedin(ref, company_name, person_name, action, detail=""):
+    """Log LinkedIn action to OKF: [LINKEDIN_SEARCHED], [LINKEDIN_CONNECTION_SENT], [LINKEDIN_DM_SENT]"""
+    entry = (
+        f"\n### [{action}] {company_name}\n"
+        f"- **Tender:** {ref}\n"
+        f"- **Person:** {person_name}\n"
+        f"- **Detail:** {detail}\n"
+        f"- **Timestamp:** {datetime.now().strftime('%Y-%m-%d %H:%M')}\n"
+    )
+    with open(OKF_PATH, "a") as f:
+        f.write(entry)
+
 
 # ── ──
 
@@ -1020,6 +1067,106 @@ def process_tender(driver, gmail, ref):
 
 
 # ══════════════════════════════════════════════════════════════════════
+#  LINKEDIN WORKFLOW
+# ══════════════════════════════════════════════════════════════════════
+
+def process_tender_linkedin(ref, session=None, max_people=10, send_messages=True):
+    """
+    LinkedIn discovery + outreach for a tender.
+    1. For each contractor, search LinkedIn → discover people
+    2. Send connection requests with personalized notes (≤300 chars)
+    3. If already connected, send DM (≤800 chars)
+    4. Log everything to OKF
+    """
+    print(f"\n{'='*70}")
+    print(f"  \U0001f4f1 LinkedIn workflow for: {ref}")
+    print(f"{'='*70}")
+
+    tender_info = get_tender_info(ref)
+    contractors = discover_contractors(tender_info)
+    if not contractors:
+        print("  \u2139\ufe0f No contractors for LinkedIn discovery")
+        return []
+
+    ref_tag = SCENARIO_COPY.get(ref, {}).get("tag", ref)
+    results = []
+
+    close_session = False
+    if session is None:
+        session = linkedin_agent.LinkedInSession(headless=True)
+        try:
+            session.start()
+        except Exception as e:
+            print(f"  \u274c LinkedIn session failed: {e}")
+            return []
+        close_session = True
+
+    try:
+        for company in contractors:
+            cname = company["name"]
+            print(f"\n  \u2500\u2500\u2500 LinkedIn: {cname} \u2500\u2500\u2500")
+
+            if is_linkedin_discovered(ref, cname):
+                print(f"  \u2705 Already discovered for {cname} — skipping")
+                continue
+
+            people = linkedin_agent.discover_people(session, cname, max_people=max_people)
+            log_okf_linkedin(ref, cname, f"{len(people)} people found", "LINKEDIN_SEARCHED")
+
+            if not people:
+                print(f"  \u2139\ufe0f No people found on LinkedIn")
+                mark_linkedin_discovered(ref, cname, [])
+                continue
+
+            company_results = {"company": cname, "connections_sent": 0, "dms_sent": 0}
+            for person in people[:max_people]:
+                name = person.get("name", "Unknown")
+                profile_url = person.get("profile_url", "")
+
+                # Send connection request with note (≤300 chars)
+                if send_messages and profile_url:
+                    note = linkedin_agent.draft_connection_note(person, cname, tender_info)
+                    ok = session.send_connection_request(profile_url, note)
+                    if ok:
+                        company_results["connections_sent"] += 1
+                        log_okf_linkedin(ref, cname, name, "LINKEDIN_CONNECTION_SENT",
+                                         f"Profile: {profile_url}")
+                        print(f"    \U0001f4e9 Connection sent to {name}")
+                        linkedin_agent.jitter_sleep(4, 2)
+                    else:
+                        # Already connected? Try DM instead
+                        dm = linkedin_agent.draft_dm(person, cname, tender_info, SCENARIO_COPY)
+                        ok = session.send_message(profile_url, dm)
+                        if ok:
+                            company_results["dms_sent"] += 1
+                            log_okf_linkedin(ref, cname, name, "LINKEDIN_DM_SENT",
+                                             f"Profile: {profile_url}")
+                            print(f"    \U0001f4e9 DM sent to {name}")
+                            linkedin_agent.jitter_sleep(4, 2)
+
+            mark_linkedin_discovered(ref, cname, people)
+            results.append(company_results)
+
+    finally:
+        if close_session:
+            session.stop()
+
+    print(f"\n  \u2705 LinkedIn done for {ref}")
+    return results
+
+
+def send_linkedin_report(results):
+    """Append LinkedIn results to the session report."""
+    lines = []
+    for r in results:
+        lines.append(
+            f"<p><b>{r['company']}</b> — "
+            f"{r['connections_sent']} connection(s), {r['dms_sent']} DM(s)</p>"
+        )
+    return "".join(lines)
+
+
+# ══════════════════════════════════════════════════════════════════════
 #  REPORT
 # ══════════════════════════════════════════════════════════════════════
 
@@ -1060,11 +1207,21 @@ def main():
     parser.add_argument("--no-forms", action="store_true", help="Skip contact forms")
     parser.add_argument("--no-signup", action="store_true", help="Skip portal sign-up")
     parser.add_argument("--reset-state", action="store_true", help="Clear dedup state and re-process")
+    parser.add_argument("--linkedin", action="store_true", help="Run LinkedIn people discovery + outreach")
+    parser.add_argument("--linkedin-only", action="store_true", help="Only run LinkedIn, skip email/forms")
+    parser.add_argument("--linkedin-visible", action="store_true", help="Show LinkedIn browser")
+    parser.add_argument("--linkedin-max", type=int, default=10,
+                        help="Max people to discover per company (default: 10)")
+    parser.add_argument("--no-send", action="store_true",
+                        help="LinkedIn discovery only, no messages sent")
     args = parser.parse_args()
 
     if args.reset_state:
         save_state({"processed_refs": [], "sent_emails": []})
         print("\U0001f504 State reset")
+        if LINKEDIN_DISCOVERED_PATH.exists():
+            LINKEDIN_DISCOVERED_PATH.write_text("{}")
+            print("\U0001f504 LinkedIn discovered state reset")
 
     targets = list(TENDER_KNOWLEDGE.keys())
     if args.refs:
@@ -1073,52 +1230,95 @@ def main():
         print("No matching targets. Available: " + ", ".join(TENDER_KNOWLEDGE.keys()))
         sys.exit(1)
 
-    driver = None
-    gmail = None
-    try:
-        gmail = get_gmail_service()
-        print("✅ Gmail connected")
-    except Exception as e:
-        print(f"⚠️ Gmail: {e}")
-
-    while True:
-        print(f"\n{'='*70}")
-        print(f"  🤖 Tender Agent — processing {len(targets)} target(s)")
-        print(f"  {datetime.now().isoformat()}")
-        print(f"{'='*70}")
-
-        driver = create_driver(headless=not args.visible)
-        all_results = []
-
+    # ── Email + forms pipeline ──
+    if not args.linkedin_only:
+        driver = None
+        gmail = None
         try:
-            for ref in targets:
-                try:
-                    r = process_tender(driver, gmail, ref)
-                    all_results.append(r)
-                except Exception as e:
-                    print(f"  ❌ Failed {ref}: {e}")
-                    traceback.print_exc()
-                    continue
-        finally:
+            gmail = get_gmail_service()
+            print("✅ Gmail connected")
+        except Exception as e:
+            print(f"⚠️ Gmail: {e}")
+
+        while True:
+            print(f"\n{'='*70}")
+            print(f"  🤖 Tender Agent — processing {len(targets)} target(s)")
+            print(f"  {datetime.now().isoformat()}")
+            print(f"{'='*70}")
+
+            driver = create_driver(headless=not args.visible)
+            all_results = []
+
             try:
-                driver.quit()
-            except Exception:
-                pass
+                for ref in targets:
+                    try:
+                        r = process_tender(driver, gmail, ref)
+                        all_results.append(r)
+                    except Exception as e:
+                        print(f"  ❌ Failed {ref}: {e}")
+                        traceback.print_exc()
+                        continue
+            finally:
+                try:
+                    driver.quit()
+                except Exception:
+                    pass
 
-        if not args.no_report and all_results:
-            send_report(all_results)
+            if not args.no_report and all_results:
+                send_report(all_results)
 
-        total_emails = sum(len(r["emails_sent"]) for r in all_results)
-        total_forms = sum(len(r["forms_filled"]) for r in all_results)
+            total_emails = sum(len(r["emails_sent"]) for r in all_results)
+            total_forms = sum(len(r["forms_filled"]) for r in all_results)
+            print(f"\n{'='*70}")
+            print(f"✅ Session complete — {total_emails} email(s), {total_forms} form(s)")
+            print(f"{'='*70}")
+
+            if args.interval <= 0:
+                break
+            next_run = args.interval * 3600
+            print(f"  \u23f0 Next run in {args.interval}h (at {datetime.fromtimestamp(time.time() + next_run).isoformat()})")
+            time.sleep(next_run)
+
+    # ── LinkedIn pipeline ──
+    if args.linkedin or args.linkedin_only:
         print(f"\n{'='*70}")
-        print(f"✅ Session complete — {total_emails} email(s), {total_forms} form(s)")
+        print(f"  \U0001f4f1 LinkedIn phase — {len(targets)} target(s)")
         print(f"{'='*70}")
+        all_linkedin_results = []
+        for ref in targets:
+            try:
+                r = process_tender_linkedin(
+                    ref,
+                    max_people=args.linkedin_max,
+                    send_messages=not args.no_send,
+                )
+                all_linkedin_results.append({"ref": ref, "results": r})
+            except Exception as e:
+                print(f"  ❌ LinkedIn failed {ref}: {e}")
+                traceback.print_exc()
+                continue
 
-        if args.interval <= 0:
-            break
-        next_run = args.interval * 3600
-        print(f"  \u23f0 Next run in {args.interval}h (at {datetime.fromtimestamp(time.time() + next_run).isoformat()})")
-        time.sleep(next_run)
+        if not args.no_report and all_linkedin_results:
+            linkedin_lines = ["<h2>\U0001f4f1 LinkedIn — Session Report</h2>"]
+            for entry in all_linkedin_results:
+                ref = entry["ref"]
+                info = TENDER_KNOWLEDGE.get(ref, {})
+                linkedin_lines.append(f"<h3>{info.get('name', ref)} ({ref})</h3>")
+                linkedin_lines.append(send_linkedin_report(entry["results"]))
+            send_email_raw(
+                "\U0001f4f1 LinkedIn Agent Report",
+                "<html><body>" + "".join(linkedin_lines) + "</body></html>",
+            )
+
+        total_conn = sum(
+            r["connections_sent"] for e in all_linkedin_results for r in e["results"]
+        )
+        total_dms = sum(
+            r["dms_sent"] for e in all_linkedin_results for r in e["results"]
+        )
+        print(f"\n{'='*70}")
+        print(f"✅ LinkedIn done — {total_conn} connection(s), {total_dms} DM(s)")
+        print(f"{'='*70}")
 
 
 if __name__ == "__main__":
